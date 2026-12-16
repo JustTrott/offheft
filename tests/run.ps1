@@ -100,7 +100,7 @@ try {
   $held.Close(); $held = $null
 
   # ------------------------------------------------------------------ direct file-table scan
-  $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')
+  $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   if ($admin -and $drive.DriveFormat -eq 'NTFS') {
     'File-table scan'
     $w = Rescan 'walk'; $a = Get-Api '/api/ls' $box; $f = Rescan 'fast'; $b = Get-Api '/api/ls' $box
