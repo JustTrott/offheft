@@ -1,0 +1,25 @@
+# Pushing a tag such as v0.1.0 builds and tests it, then prepares a draft release for a person to publish.
+name: release
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: write }
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: .\build.cmd
+        shell: cmd
+      - run: .\tests\run.ps1
+        shell: pwsh
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $hash = (Get-FileHash Offheft.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Offheft.exe" | Set-Content Offheft.exe.sha256
+          $v = $env:GITHUB_REF_NAME.TrimStart('v')
+          $notes = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## $([regex]::Escape($v)).*?\r?\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
+          "$notes`n`nSHA-256 of ``Offheft.exe``: ``$hash``" | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME Offheft.exe Offheft.exe.sha256 --draft --title "Offheft $v" --notes-file notes.md
+          if ($LASTEXITCODE) { exit 1 }

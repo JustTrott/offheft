@@ -1,0 +1,4 @@
+# Your last scan, marks and deletion log. They list your own file names, so they never belong in the repo.
+data/
+*.exe
+*.pdb

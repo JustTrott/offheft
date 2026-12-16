@@ -1,0 +1,15 @@
+name: build
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: .\build.cmd
+        shell: cmd
+      - run: .\tests\run.ps1
+        shell: pwsh

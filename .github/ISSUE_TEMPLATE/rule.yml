@@ -1,0 +1,16 @@
+name: Cleanup rule
+description: Something Offheft should suggest, or should stop suggesting
+labels: [rule]
+body:
+  - type: input
+    id: path
+    attributes: { label: Folder or file, placeholder: '%LOCALAPPDATA%\SomeApp\cache' }
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes: { label: What is it, and what happens after it is deleted?, description: A link to the app's documentation helps. }
+    validations: { required: true }
+  - type: dropdown
+    id: verdict
+    attributes: { label: It should be, options: [Safe to clear, Your call, Protected, Not suggested at all] }
+    validations: { required: true }

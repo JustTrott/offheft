@@ -1,0 +1,43 @@
+# What Offheft suggests clearing. One rule per line; the first match wins.
+#
+#   verdict | kind | where | match | title | reason
+#
+# verdict   safe     the owner recreates it by itself, and nothing the user made is lost
+#           review   worth a look, but the user has to decide
+# kind      dir or file
+# where     any        everywhere
+#           appdata    inside a user's AppData
+#           shared     inside C:\ProgramData
+#           projects   anywhere outside AppData and ProgramData
+#           downloads  inside a Downloads folder
+# match     Folder or file names separated by ";". Use a\b to require the parent folder too,
+#           *text for "ends with", and "name + other" to require "other" right beside it.
+# {app}     becomes the app that owns the folder, {parent} the folder it sits in
+#
+# Only items above 40 MB are suggested. Protected locations never are, whatever this file says.
+
+# Development
+safe   | dir  | projects  | node_modules + package.json | Node packages | Downloaded dependencies of {parent}. Running npm install brings them back.
+safe   | dir  | projects  | target + Cargo.toml | Rust build output | Rebuilt by cargo build.
+safe   | dir  | any       | __pycache__ | Python bytecode cache | Rebuilt automatically the next time the code runs.
+safe   | dir  | any       | pip\cache | pip download cache | Packages are downloaded again when needed.
+safe   | dir  | any       | npm-cache; _cacache | npm download cache | Packages are downloaded again when needed.
+safe   | dir  | any       | uv\cache | uv download cache | Packages are downloaded again when needed.
+safe   | dir  | any       | yarn\cache; .gradle\caches; .nuget\packages; nuget\http-cache; .cargo\registry | Package cache | Packages are downloaded again when needed.
+safe   | dir  | any       | ms-playwright | Playwright test browsers | Reinstalled by playwright install.
+review | dir  | any       | .cache\huggingface; .cache\torch | Downloaded AI models | Downloaded again when a tool asks for them, which can take a while.
+
+# Windows and drivers
+safe   | dir  | any       | crashdumps; crashpad | Crash reports | Only useful for diagnosing past crashes.
+safe   | file | any       | *.dmp; *.mdmp | Crash dump | Only useful for diagnosing a past crash.
+safe   | dir  | any       | d3dscache; dxcache; glcache; dxccache; vkcache; shadercache; grshadercache | Graphics shader cache | Rebuilt by games and apps. The first launch afterwards may stutter.
+
+# Apps
+safe   | dir  | appdata   | cache; code cache; gpucache; cachestorage; cacheddata; cache_data; cachedextensionvsixs; inetcache; media cache files | {app} cache | Rebuilt as you use the app. Close {app} first so nothing is locked.
+review | dir  | shared    | cache; code cache; gpucache; cachestorage; cacheddata; cache_data | {app} cache | Probably downloads {app} can fetch again, but it is shared by the whole PC. Close the app first.
+safe   | dir  | appdata   | *-updater | Finished update downloads | Installers {app} already used to update itself.
+
+# Big single files
+review | file | any       | *.iso; *.img | Disk image | Not needed once you have installed from it.
+review | file | any       | *.vhdx; *.vmdk; *.vdi; *.qcow2 | Virtual machine disk | Deleting it erases everything inside that machine (WSL, Docker or similar).
+review | file | downloads | *.zip; *.7z; *.rar; *.gz | Downloaded archive | Probably redundant if you already extracted it.
