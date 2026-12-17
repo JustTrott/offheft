@@ -1,45 +1,56 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Reflection;
-using System.Text;
+using System.Runtime.InteropServices;
 using System.Threading;
-using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Threading;
 using Obj = System.Collections.Generic.Dictionary<string, object>;
 
 [assembly: AssemblyTitle("Offheft")]
 [assembly: AssemblyProduct("Offheft")]
-[assembly: AssemblyVersion("0.1.0")]
-[assembly: AssemblyFileVersion("0.1.0")]
+[assembly: AssemblyVersion("0.2.0")]
+[assembly: AssemblyFileVersion("0.2.0")]
 [assembly: AssemblyCopyright("MIT License")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
-public static class Program
+// One file, folder or program, as the lists show it.
+public sealed class Item
+{
+    public int Id, Files; public long Size; public uint Time; public bool Dir, Program;
+    public string Path, Name, Verdict, Title, Reason, By, Lock; public List<App> Apps = new List<App>();
+}
+public sealed class Outcome { public string Path, Error; public long Size; public bool Ok; }
+// A deletion in progress or just finished. Never changed once published, so any thread can read it.
+public sealed class Work { public string Kind, Now = ""; public int Done, Of, Finished, Failed; public long Freed; public List<Outcome> Results; }
+
+public static partial class Program
 {
     static int port = 7791;
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
     static string data;
-    static readonly string Token = Guid.NewGuid().ToString("N");       // only the window gets it; deleting needs it
-    static readonly string RunId = Guid.NewGuid().ToString("N");        // lets an open window notice a restart and reload
-    static readonly object G = new object(), SaveLock = new object();
-    static Tree tree; static Rules rules; static int gen, rev = 1;
-    static string root = "C:\\", phase = "idle", message = ""; static long pd, pn;
-    static readonly Dictionary<int, string> marks = new Dictionary<int, string>();   // node -> who marked it
+    public static readonly object G = new object(), SaveLock = new object();
+    public static Tree tree; public static Rules rules; public static int gen, rev = 1, said;
+    public static string root = "C:\\", phase = "idle", message = ""; public static long pd, pn;
+    public static readonly Dictionary<int, string> marks = new Dictionary<int, string>();   // node -> who marked it
     static List<Tip> tips = new List<Tip>(), found = new List<Tip>(); static Dictionary<int, Tip> tipAt = new Dictionary<int, Tip>();
     static List<string[]> saved = new List<string[]>();
     static readonly List<Obj> notes = new List<Obj>();                  // suggestions from an assistant, kept across scans
     static readonly HashSet<string> dismissed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    static Obj job; static int lastHit = Environment.TickCount;
-    static HttpListener http;
+    public static Work job;
+    static readonly DateTime Epoch = new DateTime(1970, 1, 1);
 
-    static bool Busy { get { return job != null && !job.ContainsKey("finished"); } }
+    static bool Busy { get { Work j = job; return j != null && j.Finished == 0; } }
+    static void Say(string s) { message = s; said++; Bump(); }
+
+    [DllImport("user32")] static extern bool AllowSetForegroundWindow(int pid);
 
     [STAThread]
-    static void Main(string[] a)
+    public static void Main(string[] a)
     {
         if (a.Length == 3 && a[0] == "--mft") { Mft.Child(a[1] + "\\", a[2]); return; }
         bool window = true, admin = false; string export = null;
@@ -58,37 +69,52 @@ public static class Program
         }
         if (export != null) { Environment.ExitCode = Export(export, admin); return; }
         if (Demo.On) root = "C:\\"; else Directory.CreateDirectory(data);
-        http = new HttpListener(); http.Prefixes.Add("http://localhost:" + port + "/");
-        try { http.Start(); } catch (HttpListenerException) { if (window) Open(); return; }     // already running: just show it
-        if (!Demo.On) Restore();
-        phase = "loading";
-        Thread boot = new Thread(Boot); boot.IsBackground = true; boot.Start();
-        http.BeginGetContext(Got, null);
-        if (window) Open();
-        while (true)
-        {
-            Thread.Sleep(30000);
-            if (unchecked(Environment.TickCount - lastHit) > 20 * 60000 && phase != "scanning" && !Busy) break;   // window closed long ago
-        }
+        Run(window);
     }
 
+    // On its own, so that an export and the elevated helper never load the window libraries.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void Run(bool window)
+    {
+        // A second start only brings the window of the first one to the front.
+        bool first; Mutex one = new Mutex(true, "Offheft-" + port, out first);
+        EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, "Offheft-show-" + port);
+        if (!first) { if (window) { AllowSetForegroundWindow(-1); show.Set(); } return; }
+        if (!Listen() && !window) { Environment.ExitCode = 1; return; }       // without the API the window still works
+        Begin();
+
+        Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Shell shell = null;
+        Action open = delegate()
+        {
+            if (shell != null) { shell.Front(); return; }
+            shell = new Shell(); shell.Closed += delegate { shell = null; lastHit = Environment.TickCount; if (window && !Busy) app.Shutdown(); }; shell.Show();
+        };
+        ThreadPool.RegisterWaitForSingleObject(show, delegate { app.Dispatcher.BeginInvoke(open); }, null, -1, false);
+        // With the window closed: finish a running deletion and leave. Started with --no-window: leave after 20 quiet minutes.
+        DispatcherTimer idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        idle.Tick += delegate { if (shell == null && !Busy && (window || phase != "scanning" && unchecked(Environment.TickCount - lastHit) > 20 * 60000)) app.Shutdown(); }; idle.Start();
+        if (window) open();
+        app.Run(); GC.KeepAlive(one);
+    }
+
+    // Loads the last scan, or makes one.
+    public static void Begin()
+    {
+        if (!Demo.On) Restore();
+        phase = "loading"; Thread boot = new Thread(Boot); boot.IsBackground = true; boot.Start();
+    }
+    public static void UseData(string dir, string drive) { data = dir; root = drive; Directory.CreateDirectory(dir); }      // for the tests
+
     static string Snap(string r) { return Path.Combine(data, r == "C:\\" ? "last.snap" : "last-" + r[0] + ".snap"); }
-    static long TotalSize { get { return Demo.On ? Demo.Size : new DriveInfo(root).TotalSize; } }
-    static long FreeSpace { get { return Demo.On ? Demo.Free : new DriveInfo(root).TotalFreeSpace; } }
+    public static long TotalSize { get { return Demo.On ? Demo.Size : new DriveInfo(root).TotalSize; } }
+    public static long FreeSpace { get { return Demo.On ? Demo.Free : new DriveInfo(root).TotalFreeSpace; } }
 
     static void Boot()
     {
         string snap = Snap(root);
         if (!Demo.On && File.Exists(snap)) try { Tree t = Tree.Load(snap); if (t.Root == root) { Install(t); return; } } catch { }
         Scan("walk");
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32")] static extern int GetSystemMetrics(int i);      // 16, 17: screen minus taskbar
-    static void Open()
-    {
-        string url = "http://localhost:" + port + "/";
-        try { Process.Start(new ProcessStartInfo("msedge.exe", "--app=" + url + " --window-size=" + Math.Min(1500, GetSystemMetrics(16)) + "," + Math.Min(940, GetSystemMetrics(17))) { UseShellExecute = true }); }
-        catch { Process.Start(url); }
     }
 
     // ---------------------------------------------------------------- scanning
@@ -134,8 +160,8 @@ public static class Program
             t.Build(); t.When = DateTime.UtcNow; t.ScanSeconds = sw.Elapsed.TotalSeconds;
             Install(t); if (!Demo.On) Save();
         }
-        catch (OperationCanceledException) { phase = tree == null ? "idle" : "ready"; message = "The full scan needs administrator approval. Nothing changed."; Bump(); }
-        catch (Exception x) { phase = tree == null ? "idle" : "ready"; message = "Scan failed: " + x.Message; Bump(); }
+        catch (OperationCanceledException) { phase = tree == null ? "idle" : "ready"; Say("The full scan needs administrator approval. Nothing changed."); }
+        catch (Exception x) { phase = tree == null ? "idle" : "ready"; Say("Scan failed: " + x.Message); }
     }
 
     static void Install(Tree t)
@@ -155,9 +181,9 @@ public static class Program
     }
 
     static void Park() { foreach (KeyValuePair<int, string> m in marks) saved.Add(new string[] { tree.PathOf(m.Key), m.Value }); marks.Clear(); }
-    static List<object> Drives()
+    public static List<string> Drives()
     {
-        List<object> l = new List<object>(); if (Demo.On) { l.Add("C:\\"); return l; }
+        List<string> l = new List<string>(); if (Demo.On) { l.Add("C:\\"); return l; }
         foreach (DriveInfo d in DriveInfo.GetDrives()) try { if (d.IsReady && (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable)) l.Add(d.Name); } catch (IOException) { }
         return l;
     }
@@ -183,7 +209,7 @@ public static class Program
     static void Save()
     {
         lock (SaveLock)
-            try { Tree t = tree; t.Save(Snap(t.Root)); } catch (Exception x) { message = "Could not save the scan: " + x.Message; }
+            try { Tree t = tree; t.Save(Snap(t.Root)); } catch (Exception x) { Say("Could not save the scan: " + x.Message); }
     }
 
     static void Persist()
@@ -209,120 +235,28 @@ public static class Program
         catch { }
     }
 
-    // ---------------------------------------------------------------- http
-    static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }; }
-
-    static void Got(IAsyncResult ar)
-    {
-        HttpListenerContext c = null;
-        try { c = http.EndGetContext(ar); } catch { }
-        http.BeginGetContext(Got, null);
-        if (c == null) return;
-        lastHit = Environment.TickCount;
-        int code = 200; string type = "application/json; charset=utf-8", body;
-        try
-        {
-            string self = "localhost:" + port, org = c.Request.Headers["Origin"], site = c.Request.Headers["Sec-Fetch-Site"], p = c.Request.Url.AbsolutePath;
-            // Other websites must not be able to read or drive this.
-            if (c.Request.Headers["Host"] != self || (org != null && org != "http://" + self) || (p != "/" && site != null && site != "same-origin" && site != "none"))
-            { code = 403; body = "{\"error\":\"forbidden\"}"; }
-            else if (p == "/")
-            {
-                type = "text/html; charset=utf-8"; body = Page(); c.Response.Headers["X-Frame-Options"] = "DENY";
-                c.Response.Headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
-            }
-            else if (p == "/icon.png")
-            {
-                using (Stream i = Assembly.GetExecutingAssembly().GetManifestResourceStream("icon.png"))
-                { c.Response.ContentType = "image/png"; c.Response.ContentLength64 = i.Length; i.CopyTo(c.Response.OutputStream); }
-                c.Response.Close(); return;
-            }
-            else if (c.Request.HttpMethod == "POST")
-            {
-                if ((c.Request.ContentType ?? "").IndexOf("application/json") < 0) throw new Exception("Send JSON.");
-                Obj b;
-                using (StreamReader r = new StreamReader(c.Request.InputStream, Encoding.UTF8)) b = Json().Deserialize<Obj>(r.ReadToEnd()) ?? new Obj();
-                body = Post(p, b, c.Request.Headers["X-Token"]);
-            }
-            else body = Get(p, c.Request.QueryString);
-        }
-        catch (Exception x) { code = 400; body = Json().Serialize(new Obj { { "error", x.Message } }); }
-        try
-        {
-            byte[] o = Encoding.UTF8.GetBytes(body); c.Response.StatusCode = code; c.Response.ContentType = type; c.Response.Headers["Cache-Control"] = "no-store";
-            c.Response.ContentLength64 = o.Length; c.Response.OutputStream.Write(o, 0, o.Length); c.Response.Close();
-        }
-        catch { }
-    }
-
-    static string Page()
-    {
-        string f = Path.Combine(Home, "ui\\index.html"), s;
-        if (File.Exists(f)) s = File.ReadAllText(f);
-        else using (StreamReader r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("index.html"))) s = r.ReadToEnd();
-        return s.Replace("%TOKEN%", Token);
-    }
-
-    static string S(Obj b, string k) { object v; return b.TryGetValue(k, out v) && v != null ? v.ToString() : null; }
-    static List<string> Paths(Obj b)
-    {
-        List<string> l = new List<string>(); object v;
-        if (b.TryGetValue("paths", out v)) foreach (object o in (IEnumerable)v) l.Add((string)o);
-        else if (b.ContainsKey("path")) l.Add((string)b["path"]);
-        return l;
-    }
+    // ---------------------------------------------------------------- looking (callers hold G)
     static int Node(string path) { int n = tree.Find(path); if (n < 0) throw new Exception("Not in this scan: " + path); return n; }
-    static int Arg(NameValueCollection q)
-    {
-        if (q["path"] != null) return Node(q["path"]);
-        int id = int.Parse(q["id"] ?? "0");
-        return id < 0 || id >= tree.N || tree.Has(id, Tree.GONE) ? 0 : id;
-    }
+    public static int MarkedBy(int n) { for (int p = n; p > 0; p = tree.Parent[p]) if (marks.ContainsKey(p)) return p; return -1; }
+    public static Tip TipOver(int n) { Tip t = null; for (int p = n; p > 0 && t == null; p = tree.Parent[p]) tipAt.TryGetValue(p, out t); return t; }
 
-    static string Get(string p, NameValueCollection q)
+    public static Item ItemOf(int n)
     {
-        lock (G)
-        {
-            if (p == "/api/state") return State(q["rev"]);
-            if (tree == null) throw new Exception("No scan yet.");
-            if (p == "/api/view") return View(Arg(q), Math.Max(50, int.Parse(q["w"] ?? "1200")) * (double)Math.Max(50, int.Parse(q["h"] ?? "800")));
-            if (p == "/api/info") return Json().Serialize(Info(Arg(q)));
-            if (p == "/api/ls")
-            {
-                int d = Arg(q), n = int.Parse(q["n"] ?? "40"); List<object> l = new List<object>();
-                for (int k = tree.First[d], e = k + tree.Count[d]; k < e && l.Count < n; k++) if (!tree.Has(tree.Kids[k], Tree.GONE)) l.Add(Row(tree.Kids[k]));
-                return Json().Serialize(new Obj { { "self", Row(d) }, { "count", tree.Count[d] }, { "items", l } });
-            }
-            if (p == "/api/top" || p == "/api/find")
-            {
-                long now = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds - long.Parse(q["days"] ?? "0") * 86400;
-                return Json().Serialize(new Obj { { "items", Top(Arg(q), int.Parse(q["n"] ?? "60"), p == "/api/find" ? q["q"] ?? "" : null, q["days"] == null ? long.MaxValue : now, q["free"] == "1") } });
-            }
-        }
-        throw new Exception("Unknown address.");
+        return new Item { Id = n, Path = tree.PathOf(n), Name = tree.Name(n), Size = tree.Alloc[n], Files = tree.Files[n], Time = tree.Time[n], Dir = tree.Has(n, Tree.DIR) };
     }
-
-    static string State(string known)
+    public static List<Item> Marks() { List<Item> l = new List<Item>(); foreach (KeyValuePair<int, string> m in marks) { Item i = ItemOf(m.Key); i.By = m.Value; l.Add(i); } return l; }
+    public static List<Item> Tips()
     {
-        Obj o = new Obj { { "rev", rev }, { "gen", gen }, { "phase", phase }, { "message", message }, { "done", pd }, { "total", pn }, { "root", root }, { "boot", RunId } };
-        if (job != null) o["job"] = job;
-        if (known == rev.ToString()) return Json().Serialize(o);
-        o["full"] = true; o["size"] = TotalSize; o["free"] = FreeSpace; o["bin"] = Demo.On ? Demo.Bin : Remover.BinSize(root); o["binCap"] = Demo.On ? -1 : Remover.BinCapacity(root); o["drives"] = Drives(); o["demo"] = Demo.On;
-        if (tree != null)
-        {
-            o["when"] = (long)(tree.When - new DateTime(1970, 1, 1)).TotalSeconds; o["seconds"] = tree.ScanSeconds; o["mode"] = tree.Mode; o["files"] = tree.Files[0];
-            List<object> ms = new List<object>(), ts = new List<object>();
-            foreach (KeyValuePair<int, string> m in marks) { Obj r = Row(m.Key); r["by"] = m.Value; ms.Add(r); }
-            foreach (Tip t in tips) { Obj r = Row(t.Node); r["verdict"] = t.Verdict; r["title"] = t.Title; r["reason"] = t.Reason; r["by"] = t.By; if (t.Verdict == "uninstall") r["apps"] = AppRows(t.Node); ts.Add(r); }
-            o["marks"] = ms; o["tips"] = ts;
-        }
-        return Json().Serialize(o);
+        List<Item> l = new List<Item>();
+        foreach (Tip t in tips) { Item i = ItemOf(t.Node); i.Verdict = t.Verdict; i.Title = t.Title; i.Reason = t.Reason; i.By = t.By; if (t.Verdict == "uninstall") i.Apps = rules.Apps(t.Node); l.Add(i); }
+        return l;
     }
 
     // Largest files (or name matches) below a folder.
-    static List<object> Top(int d, int n, string find, long before, bool deletable)
+    public static List<Item> Top(int d, int n, string find, int days, bool deletable)
     {
-        if (deletable) for (int p = d; p > 0; p = tree.Parent[p]) if (rules.DeepHere(p)) return new List<object>();
+        long before = days == 0 ? long.MaxValue : (long)(DateTime.UtcNow - Epoch).TotalSeconds - days * 86400L; List<Item> l = new List<Item>();
+        if (deletable) for (int p = d; p > 0; p = tree.Parent[p]) if (rules.DeepHere(p)) return l;
         SortedSet<long> best = new SortedSet<long>(); Dictionary<long, int> who = new Dictionary<long, int>();
         Stack<int> st = new Stack<int>(); st.Push(d); long cut = 0;
         while (st.Count > 0)
@@ -342,7 +276,7 @@ public static class Program
                 if (best.Count > n) { long m = best.Min; best.Remove(m); who.Remove(m); cut = (best.Min >> 23) << 8; }
             }
         }
-        List<object> l = new List<object>(); foreach (long k in best.Reverse()) { Obj r = Row(who[k]); string w = rules.Lock(who[k]); if (w != null) { r["lock"] = w; r["apps"] = AppRows(who[k]); } l.Add(r); }
+        foreach (long k in best.Reverse()) { Item i = ItemOf(who[k]); i.Lock = rules.Lock(who[k]); if (i.Lock != null) i.Apps = rules.Apps(who[k]); l.Add(i); }
         return l;
     }
     static bool Contains(int i, string f)
@@ -356,140 +290,107 @@ public static class Program
         return false;
     }
 
-    static Obj Row(int n)
+    // What the map draws. Only what is big enough to see: everything under ~20 square pixels is folded into one block per folder.
+    public static List<Block> View(int at, double px)
     {
-        return new Obj { { "id", n }, { "path", tree.PathOf(n) }, { "name", tree.Name(n) }, { "size", tree.Alloc[n] }, { "files", tree.Files[n] }, { "time", tree.Time[n] }, { "dir", tree.Has(n, Tree.DIR) } };
+        List<Block> b = new List<Block>(); bool lk = false; for (int p = at; p > 0; p = tree.Parent[p]) if (rules.DeepHere(p)) lk = true;
+        Emit(b, at, -1, Math.Max(1, (long)(Math.Max(1, tree.Alloc[at]) / px * 22)), lk, 0); return b;
     }
-
-    static int MarkedBy(int n) { for (int p = n; p > 0; p = tree.Parent[p]) if (marks.ContainsKey(p)) return p; return -1; }
-
-    static Obj Info(int n)
+    static void Emit(List<Block> b, int n, int parent, long min, bool locked, int depth)
     {
-        Obj o = Row(n); o["logical"] = tree.Logical[n]; o["lock"] = rules.Lock(n); o["denied"] = tree.Has(n, Tree.DENIED);
-        int m = MarkedBy(n); if (m >= 0) o["marked"] = tree.PathOf(m);
-        Tip t = null; for (int p = n; p > 0 && t == null; p = tree.Parent[p]) tipAt.TryGetValue(p, out t);
-        if (t != null) o["tip"] = new Obj { { "verdict", t.Verdict }, { "title", t.Title }, { "reason", t.Reason }, { "by", t.By }, { "path", t.Path } };
-        o["apps"] = AppRows(n); o["about"] = rules.Describe(n); o["crumbs"] = Crumbs(n); return o;
-    }
-    static List<object> Crumbs(int n)
-    {
-        List<object> c = new List<object>(); for (int p = n; p >= 0; p = p == 0 ? -1 : tree.Parent[p]) c.Insert(0, new object[] { p, tree.Name(p) });
-        return c;
-    }
-
-    // Only what is big enough to see: everything under ~20 square pixels is folded into one block per folder.
-    static string View(int at, double px)
-    {
-        StringBuilder b = new StringBuilder(1 << 18); long min = Math.Max(1, (long)(Math.Max(1, tree.Alloc[at]) / px * 22)); int count = 0;
-        b.Append("{\"gen\":").Append(gen).Append(",\"crumbs\":").Append(Json().Serialize(Crumbs(at))).Append(",\"nodes\":[");
-        bool lk = false; for (int p = at; p > 0; p = tree.Parent[p]) if (rules.DeepHere(p)) lk = true;
-        Emit(b, at, -1, min, ref count, lk, 0);
-        return b.Append("]}").ToString();
-    }
-
-    // [id, parent index, size, flags, time, files, name]  flags: 1 folder, 2 safe, 4 review, 8 protected, 16 cloud, 32 uninstall
-    static void Emit(StringBuilder b, int n, int pi, long min, ref int count, bool locked, int depth)
-    {
-        int me = count++; if (me > 0) b.Append(',');
-        bool dir = tree.Has(n, Tree.DIR); locked |= rules.DeepHere(n); Tip t; tipAt.TryGetValue(n, out t);
-        int f = (dir ? 1 : 0) | (t == null ? 0 : t.Verdict == "safe" ? 2 : t.Verdict == "review" ? 4 : 32) | (locked ? 8 : 0) | (tree.Has(n, Tree.CLOUD) ? 16 : 0);
-        b.Append('[').Append(n).Append(',').Append(pi).Append(',').Append(tree.Alloc[n]).Append(',').Append(f).Append(',').Append(tree.Time[n]).Append(',').Append(tree.Files[n]).Append(",\"");
-        foreach (char c in tree.Name(n))
-        {
-            if (c == '"' || c == '\\') b.Append('\\').Append(c);
-            else if (c < 32 || char.IsSurrogate(c)) b.Append("\\u").Append(((int)c).ToString("x4"));
-            else b.Append(c);
-        }
-        b.Append("\"]");
+        int me = b.Count; bool dir = tree.Has(n, Tree.DIR); locked |= rules.DeepHere(n); Tip t; tipAt.TryGetValue(n, out t);
+        b.Add(new Block { Id = n, Parent = parent, Size = tree.Alloc[n], Dir = dir, Verdict = t == null ? null : t.Verdict, Locked = locked, Time = tree.Time[n], Name = tree.Name(n) });
         if (!dir || depth > 60) return;
         int k = tree.First[n], e = k + tree.Count[n], left = 0; long rest = 0;
-        for (; k < e && tree.Alloc[tree.Kids[k]] >= min; k++) Emit(b, tree.Kids[k], me, min, ref count, locked, depth + 1);
+        for (; k < e && tree.Alloc[tree.Kids[k]] >= min; k++) if (!tree.Has(tree.Kids[k], Tree.GONE)) Emit(b, tree.Kids[k], me, min, locked, depth + 1);
         for (; k < e; k++) if (!tree.Has(tree.Kids[k], Tree.GONE)) { rest += tree.Alloc[tree.Kids[k]]; left++; }
-        if (rest >= min)
-        {
-            b.Append(",[-1,").Append(me).Append(',').Append(rest).Append(',').Append(locked ? 8 : 0).Append(",0,0,\"").Append(left).Append(" smaller items\"]"); count++;
-        }
+        if (rest >= min) b.Add(new Block { Id = -1, Parent = me, Size = rest, Locked = locked, Name = left + " smaller items" });
     }
 
     // ---------------------------------------------------------------- changes
-    const string Ok = "{\"ok\":true}";
-    static string Post(string p, Obj b, string token)
+    static void Ready() { if (tree == null) throw new Exception("No scan yet."); if (Busy) throw new Exception("Wait until the current deletion finishes."); }
+
+    public static void StartScan(string mode) { Thread s = new Thread(delegate() { Scan(mode); }); s.IsBackground = true; s.Start(); }
+
+    public static void SwitchDrive(string d)
     {
-        if (p == "/api/scan")
-        {
-            string m = S(b, "mode") == "fast" ? "fast" : "walk";
-            Thread s = new Thread(delegate() { Scan(m); }); s.IsBackground = true; s.Start(); return Ok;
-        }
-        if (p == "/api/drive")
-        {
-            string d = (S(b, "drive") ?? "").ToUpperInvariant(); if (!Drives().Contains(d)) throw new Exception("No such drive.");
-            lock (G)
-            {
-                if (phase == "scanning" || phase == "approval" || phase == "loading" || Busy) throw new Exception("Wait until the current work finishes.");
-                if (d == root) return Ok;
-                if (tree != null) Park(); tree = null; root = d; phase = "loading"; gen++; Bump();
-            }
-            Thread s = new Thread(Boot); s.IsBackground = true; s.Start(); return Ok;
-        }
-        bool window = token == Token;
+        if (!Drives().Contains(d)) throw new Exception("No such drive.");
         lock (G)
         {
-            if (tree == null) throw new Exception("No scan yet.");
-            if (p == "/api/reveal" && Demo.On) throw new Exception("This is the demo drive, so there is nothing to show in Explorer.");
-            if (p == "/api/reveal") { Process.Start("explorer.exe", "/select,\"" + tree.PathOf(Node(S(b, "path"))) + "\""); return Ok; }
-            if (p == "/api/uninstall")
-            {
-                if (!window) throw new Exception("Only the person at the window can start an uninstall.");
-                App ap = rules.ByKey(S(b, "key"));
-                if (Demo.On && ap != null) { Demo.Remove(ap.Where, tree.Alloc[rules.NodeOf(ap)], true); }
-                if (ap == null) { Process.Start("ms-settings:appsfeatures"); return Ok; }
-                int at = rules.NodeOf(ap); string where = tree.PathOf(at); long size = tree.Alloc[at];
-                ap.Run();
-                Thread w = new Thread(delegate() { WaitGone(ap, where, size); }); w.IsBackground = true; w.Start(); return Ok;
-            }
-            if (Busy) throw new Exception("Wait until the current deletion finishes.");
-            if (p == "/api/mark")
-            {
-                List<string> no = new List<string>();
-                foreach (string s in Paths(b))
-                {
-                    int n = Node(s); string l = rules.Lock(n);
-                    if (l != null) { no.Add(tree.Name(n) + ": " + l); continue; }
-                    if (MarkedBy(n) >= 0) continue;
-                    foreach (int m in new List<int>(marks.Keys)) for (int q = m; q > 0; q = tree.Parent[q]) if (q == n) { marks.Remove(m); break; }
-                    marks[n] = window ? "you" : "assistant";
-                }
-                Persist(); Bump(); return Json().Serialize(new Obj { { "ok", no.Count == 0 }, { "refused", no } });
-            }
-            if (p == "/api/unmark")
-            {
-                if (b.ContainsKey("all")) marks.Clear(); else foreach (string s in Paths(b)) marks.Remove(tree.Find(s));
-                Persist(); Bump(); return Ok;
-            }
-            if (p == "/api/suggest")
-            {
-                int n = Node(S(b, "path")); string path = tree.PathOf(n), l = rules.Lock(n); if (l != null && S(b, "verdict") != "uninstall") throw new Exception("Protected: " + l);
-                notes.RemoveAll(delegate(Obj x) { return path.Equals((string)x["path"], StringComparison.OrdinalIgnoreCase); });
-                notes.Add(new Obj { { "path", path }, { "verdict", S(b, "verdict") == "safe" || S(b, "verdict") == "uninstall" ? S(b, "verdict") : "review" }, { "title", S(b, "title") ?? "Suggested" }, { "reason", S(b, "reason") ?? "" } });
-                dismissed.Remove(path); gen++; Retip(); Persist(); Bump(); return Ok;
-            }
-            if (p == "/api/dismiss" || p == "/api/undismiss")
-            {
-                foreach (string s in Paths(b)) if (p == "/api/dismiss") { dismissed.Add(s); marks.Remove(tree.Find(s)); } else dismissed.Remove(s);
-                gen++; Retip(); Persist(); Bump(); return Ok;
-            }
-            if (p == "/api/delete" || p == "/api/emptybin")
-            {
-                if (!window) throw new Exception("Only the person at the window can delete. Use /api/mark or /api/suggest.");
-                if (phase != "ready") throw new Exception("Wait until the scan finishes.");
-                List<string> ps = p == "/api/delete" ? Paths(b) : null; bool forever = S(b, "mode") == "permanent";
-                if (ps != null) foreach (string s in ps) if (!marks.ContainsKey(Node(s)) || rules.Lock(Node(s)) != null) throw new Exception("Not marked, or protected: " + s);
-                job = Job(ps == null ? "bin" : forever ? "permanent" : "recycle", 0, ps == null ? 1 : ps.Count, "");
-                Thread th = new Thread(delegate() { if (ps == null) EmptyBin(); else Delete(ps, forever); });
-                th.SetApartmentState(ApartmentState.STA); th.Start(); Bump(); return Ok;
-            }
+            if (phase == "scanning" || phase == "approval" || phase == "loading" || Busy) throw new Exception("Wait until the current work finishes.");
+            if (d == root) return;
+            if (tree != null) Park(); tree = null; root = d; phase = "loading"; gen++; Bump();
         }
-        throw new Exception("Unknown address.");
+        Thread s = new Thread(Boot); s.IsBackground = true; s.Start();
+    }
+
+    // Returns what was refused, with the reason.
+    public static List<string> Mark(IEnumerable<string> paths, string who)
+    {
+        lock (G)
+        {
+            Ready(); List<string> no = new List<string>();
+            foreach (string s in paths)
+            {
+                int n = Node(s); string l = rules.Lock(n);
+                if (l != null) { no.Add(tree.Name(n) + ": " + l); continue; }
+                if (MarkedBy(n) >= 0) continue;
+                foreach (int m in new List<int>(marks.Keys)) for (int q = m; q > 0; q = tree.Parent[q]) if (q == n) { marks.Remove(m); break; }
+                marks[n] = who;
+            }
+            Persist(); Bump(); return no;
+        }
+    }
+    public static void Unmark(IEnumerable<string> paths)                      // null: everything
+    {
+        lock (G) { Ready(); if (paths == null) marks.Clear(); else foreach (string s in paths) marks.Remove(tree.Find(s)); Persist(); Bump(); }
+    }
+    public static void Suggest(string at, string verdict, string title, string reason)
+    {
+        lock (G)
+        {
+            Ready(); int n = Node(at); string path = tree.PathOf(n), l = rules.Lock(n); if (l != null && verdict != "uninstall") throw new Exception("Protected: " + l);
+            notes.RemoveAll(delegate(Obj x) { return path.Equals((string)x["path"], StringComparison.OrdinalIgnoreCase); });
+            notes.Add(new Obj { { "path", path }, { "verdict", verdict == "safe" || verdict == "uninstall" ? verdict : "review" }, { "title", title ?? "Suggested" }, { "reason", reason ?? "" } });
+            dismissed.Remove(path); gen++; Retip(); Persist(); Bump();
+        }
+    }
+    public static void Dismiss(IEnumerable<string> paths, bool on)
+    {
+        lock (G)
+        {
+            Ready(); foreach (string s in paths) if (on) { dismissed.Add(s); marks.Remove(tree.Find(s)); } else dismissed.Remove(s);
+            gen++; Retip(); Persist(); Bump();
+        }
+    }
+
+    // ---------------------------------------------------------------- only for the window: these have no web address
+    public static void Reveal(string path)
+    {
+        if (Demo.On) throw new Exception("This is the demo drive, so there is nothing to show in Explorer.");
+        Process.Start("explorer.exe", "/select,\"" + path + "\"");
+    }
+    public static void Uninstall(App ap)                                      // null: just open Windows' own list
+    {
+        if (ap == null) { if (!Demo.On) Process.Start("ms-settings:appsfeatures"); return; }
+        string where; long size;
+        lock (G) { int at = rules.NodeOf(ap); where = tree.PathOf(at); size = tree.Alloc[at]; }
+        if (Demo.On) Demo.Remove(ap.Where, size, true);
+        ap.Run(); Thread w = new Thread(delegate() { WaitGone(ap, where, size); }); w.IsBackground = true; w.Start();
+    }
+    public static void StartDelete(List<string> ps, bool forever)
+    {
+        lock (G)
+        {
+            Ready(); if (phase != "ready") throw new Exception("Wait until the scan finishes.");
+            foreach (string s in ps) if (!marks.ContainsKey(Node(s)) || rules.Lock(Node(s)) != null) throw new Exception("Not marked, or protected: " + s);
+            job = new Work { Kind = forever ? "permanent" : "recycle", Of = ps.Count };
+            Thread th = new Thread(delegate() { Delete(ps, forever); }); th.SetApartmentState(ApartmentState.STA); th.Start(); Bump();
+        }
+    }
+    public static void StartEmptyBin()
+    {
+        lock (G) { Ready(); job = new Work { Kind = "bin", Of = 1 }; Thread th = new Thread(EmptyBin); th.SetApartmentState(ApartmentState.STA); th.Start(); Bump(); }
     }
 
     // Uninstallers hand over to other processes, so watch the registration instead. Rescan once it is gone.
@@ -502,30 +403,22 @@ public static class Program
             for (int k = 0; k < 60; k++) { long f = FreeSpace; if (Demo.On || last >= 0 && Math.Abs(f - last) < 20 << 20) break; last = f; Thread.Sleep(3000); }
             while (phase != "ready" || Busy) Thread.Sleep(500);
             Scan("walk"); int n = tree.Find(where); double gb = (before - (n < 0 ? 0 : tree.Alloc[n])) / 1073741824.0;
-            message = a.Name + " is uninstalled." + (gb > 0.1 ? " " + gb.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " GB removed." : ""); Bump(); return;
+            Say(a.Name + " is uninstalled." + (gb > 0.1 ? " " + gb.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " GB removed." : "")); return;
         }
     }
-    static List<object> AppRows(int n)
-    {
-        List<object> l = new List<object>(); foreach (App a in rules.Apps(n)) l.Add(new Obj { { "key", a.Key }, { "name", a.Name } });
-        return l;
-    }
-
-    static Obj Job(string kind, int done, int of, string now) { return new Obj { { "kind", kind }, { "done", done }, { "of", of }, { "now", now } }; }
-
     static void EmptyBin()
     {
         bool ok = false; try { if (Demo.On) { Demo.EmptyBin(); ok = true; } else ok = Remover.EmptyBin(root); } catch { }
-        lock (G) { job = null; message = ok ? "Recycle Bin emptied." : "The Recycle Bin was not emptied."; Bump(); }
+        lock (G) { job = null; Say(ok ? "Recycle Bin emptied." : "The Recycle Bin was not emptied."); }
     }
 
     static void Delete(List<string> ps, bool forever)
     {
-        string kind = forever ? "permanent" : "recycle"; long freed = 0; int i = 0, bad = 0; List<object> res = new List<object>();
+        string kind = forever ? "permanent" : "recycle"; long freed = 0; int i = 0, bad = 0; List<Outcome> res = new List<Outcome>();
         foreach (string s in ps)
         {
             int n; long size; bool dir;
-            lock (G) { n = tree.Find(s); size = tree.Alloc[n]; dir = tree.Has(n, Tree.DIR); job = Job(kind, i, ps.Count, s); }
+            lock (G) { n = tree.Find(s); size = tree.Alloc[n]; dir = tree.Has(n, Tree.DIR); job = new Work { Kind = kind, Done = i, Of = ps.Count, Now = s }; }
             string err = null;
             if (Demo.On) { Thread.Sleep(350); Demo.Remove(s, size, forever); }
             else try { if (Remover.Exists(s)) err = forever ? Remover.Erase(s) : Remover.Recycle(s, size, root); } catch (Exception x) { err = x.Message; }
@@ -537,13 +430,13 @@ public static class Program
                 else { bad++; if (cut > 0) tree.Shrink(n, cut, 0, false); }
                 freed += cut;
             }
-            Obj r = new Obj { { "path", s }, { "size", cut }, { "ok", gone }, { "error", gone ? null : err ?? "Still there." } }; res.Add(r); i++;
-            if (!Demo.On) try { File.AppendAllText(Path.Combine(data, "history.jsonl"), Json().Serialize(new Obj { { "at", DateTime.Now.ToString("s") }, { "mode", kind }, { "item", r } }) + "\n"); } catch { }
+            Outcome r = new Outcome { Path = s, Size = cut, Ok = gone, Error = gone ? null : err ?? "Still there." }; res.Add(r); i++;
+            if (!Demo.On) try { File.AppendAllText(Path.Combine(data, "history.jsonl"), Json().Serialize(new Obj { { "at", DateTime.Now.ToString("s") }, { "mode", kind }, { "item", new Obj { { "path", r.Path }, { "size", r.Size }, { "ok", r.Ok }, { "error", r.Error } } } }) + "\n"); } catch { }
         }
         lock (G)
         {
             gen++; Retip(); try { Persist(); } catch { }
-            Obj j = Job(kind, ps.Count, ps.Count, ""); j["freed"] = freed; j["failed"] = bad; j["results"] = res; j["finished"] = gen; job = j; Bump();
+            job = new Work { Kind = kind, Done = ps.Count, Of = ps.Count, Freed = freed, Failed = bad, Results = res, Finished = gen }; Bump();
             if (!Demo.On) Save();
         }
     }

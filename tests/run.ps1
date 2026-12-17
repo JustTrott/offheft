@@ -2,8 +2,10 @@
 # files they created themselves in a temporary folder.  Usage:  pwsh tests\run.ps1
 # From an administrator prompt they also check the direct file-table scan against the normal one.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot; $exe = "$root\Offheft.exe"
+$root = Split-Path $PSScriptRoot; $exe = "$root\Offheft.exe"; $open = "$root\test-door.exe"; $show = "$root\test-window.exe"
 if (-not (Test-Path $exe)) { throw 'Run build.cmd first.' }
+& "$root\build.cmd" test-door.exe Door tests\Door.cs; if ($LASTEXITCODE) { throw 'The test build failed.' }       # the app plus a way to delete from here
+& "$root\build.cmd" test-window.exe Shots tools\Shots.cs; if ($LASTEXITCODE) { throw 'The test build failed.' }    # drives the real window off-screen
 $base = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath().TrimEnd('\') }
 $box = (New-Item -ItemType Directory "$base\offheft-test-$PID").FullName; $box = (Get-Item -LiteralPath $box).FullName
 $canary = "$box-canary"; $url = 'http://localhost:7799'; $script:failed = 0; $script:passed = 0; $procs = @(); $held = $null
@@ -11,24 +13,24 @@ $canary = "$box-canary"; $url = 'http://localhost:7799'; $script:failed = 0; $sc
 function Check($name, $ok) { if ($ok) { $script:passed++; "  ok    $name" } else { $script:failed++; "  FAIL  $name" } }
 function Start-App([string[]]$more) {
   $a = @('--no-window') + $more + @('--port', '7799', '--data', "`"$box-data`"")
-  $script:procs += $script:app = Start-Process $exe $a -PassThru
+  $i = [Diagnostics.ProcessStartInfo]::new($open, ($a -join ' ')); $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardInput = $i.RedirectStandardOutput = $true
+  $script:procs += $script:app = [Diagnostics.Process]::Start($i)
   $null = Wait-For { $args[0].phase -eq 'ready' }
-  $script:token = [regex]::Match((Invoke-WebRequest "$url/" -UseBasicParsing).Content, "TOKEN='(\w+)'").Groups[1].Value
 }
 function Wait-For($want) {
   foreach ($i in 1..400) { Start-Sleep -Milliseconds 500; try { $s = Invoke-RestMethod "$url/api/state" } catch { continue }; if (& $want $s) { return $s } }
   throw 'Timed out waiting for Offheft.'
 }
-function Post($path, $body, [switch]$NoToken) {
-  $h = @{}; if (-not $NoToken) { $h['X-Token'] = $script:token }
-  try { Invoke-RestMethod "$url$path" -Method Post -ContentType 'application/json' -Headers $h -Body ($body | ConvertTo-Json) }
+function Ask($line) { $app.StandardInput.WriteLine($line); $app.StandardOutput.ReadLine() }
+function Post($path, $body) {
+  try { Invoke-RestMethod "$url$path" -Method Post -ContentType 'application/json' -Body ($body | ConvertTo-Json) }
   catch { [pscustomobject]@{ error = "$($_.ErrorDetails.Message)$($_.Exception.Message)" } }
 }
 function Get-Api($path, $q) { Invoke-RestMethod "$url$path`?path=$([uri]::EscapeDataString($q))" }
 function Rescan($mode) { $g = (Invoke-RestMethod "$url/api/state").gen; $null = Post '/api/scan' @{ mode = $mode }; Wait-For { $args[0].phase -eq 'ready' -and ($args[0].gen -gt $g -or $args[0].message) } }
 function Delete($mode, $paths) {
-  $g = (Invoke-RestMethod "$url/api/state").gen; $r = Post '/api/delete' @{ mode = $mode; paths = @($paths) }
-  if ($r.error) { throw $r.error }; (Wait-For { $args[0].job.finished -gt $g }).job
+  $g = (Invoke-RestMethod "$url/api/state").gen; $r = Ask (@($mode) + @($paths) -join '|')
+  if ($r -ne 'ok') { throw $r }; (Wait-For { $args[0].job.finished -gt $g }).job
 }
 function New-Bytes($path, $size) { $null = New-Item -ItemType Directory -Force (Split-Path $path); $f = [IO.File]::Create($path); $f.SetLength($size); $f.Close() }
 function Remove-Link($path) { if (Test-Path -LiteralPath $path) { [IO.Directory]::Delete($path) } }
@@ -78,8 +80,8 @@ try {
   Check 'export lists the same sizes' ($x.ExitCode -eq 0 -and [long]$row.'Size on disk' -eq $ls['bin'].size -and $row.Files -eq 2)
   Check 'protected.txt is honoured' ((Post '/api/mark' @{ path = "$box\mine" }).refused[0] -match 'Test says no')
   Check 'its parent is protected too' ((Post '/api/mark' @{ path = $box }).refused.Count -eq 1)
-  Check 'deleting without the window token is refused' ((Post '/api/delete' @{ paths = @("$box\bin") } -NoToken).error -match 'Only the person')
-  Check 'deleting something unmarked is refused' ((Post '/api/delete' @{ paths = @("$box\bin") }).error -match 'Not marked')
+  foreach ($p in 'delete', 'uninstall', 'emptybin') { Check "the API refuses to $p" ((Post "/api/$p" @{ mode = 'permanent'; paths = @("$box\bin"); key = 'x' }).error -match 'Only the person') }
+  Check 'deleting something unmarked is refused' ((Ask "recycle|$box\bin") -match 'Not marked')
   $other = try { $null = Invoke-WebRequest "$url/api/state" -Headers @{ Origin = 'http://evil.test' } -UseBasicParsing; 200 } catch { [int]$_.Exception.Response.StatusCode }
   Check 'other websites are refused' ($other -eq 403)
 
@@ -90,7 +92,7 @@ try {
   else { Check 'a folder goes to the Recycle Bin' ($bin.ok -and -not (Test-Path "$box\bin")) }
   Check 'a folder in use is left in place' (Test-Path "$box\locked\held.bin")
 
-  $drive = New-Object IO.DriveInfo $box.Substring(0, 1); $cap = (Invoke-RestMethod "$url/api/state").binCap
+  $drive = New-Object IO.DriveInfo $box.Substring(0, 1); $cap = [long](Ask 'bin size')
   if ($cap -gt 0 -and $drive.AvailableFreeSpace -gt $cap + 8GB) {
     New-Bytes "$box\huge.bin" ($cap + 1GB); $null = Rescan 'walk'; $null = Post '/api/mark' @{ path = "$box\huge.bin" }; $j = Delete 'recycle' "$box\huge.bin"
     Check 'a file too big for the bin is skipped, not erased' ($j.failed -eq 1 -and (Test-Path "$box\huge.bin")); Remove-Item "$box\huge.bin"
@@ -101,6 +103,11 @@ try {
   Check 'a partly deleted folder is reported, with the right size' ($j.failed -eq 1 -and ($j.results | Where-Object path -eq "$box\locked").size -ge 2900000)
   Check 'nothing behind a junction was touched' ((Get-Content "$canary\alive.txt") -eq 'alive')
   $held.Close(); $held = $null
+
+  # ------------------------------------------------------------------ the window, on the made-up drive and off-screen
+  'Window'
+  $x = Start-Process $show "look `"$box-data\look`"" -PassThru -WindowStyle Hidden; $script:procs += $x; $null = $x.WaitForExit(120000)
+  Check 'every screen opens and a deletion runs to the end' ($x.ExitCode -eq 0 -and @(Get-ChildItem "$box-data\look\*.png").Count -eq 16)
 
   # ------------------------------------------------------------------ direct file-table scan
   $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -124,6 +131,7 @@ finally {
       $n = Split-Path $p -Leaf; if ($n.StartsWith('$R')) { Remove-Item -LiteralPath (Join-Path (Split-Path $p) ('$I' + $n.Substring(2))) -Force -ErrorAction Ignore }
     }
   }
+  Start-Sleep 1; Remove-Item $open, $show -Force -ErrorAction Ignore
   foreach ($d in $box, $canary, "$box-data") { if (Test-Path -LiteralPath $d) { cmd /c rmdir /s /q "\\?\$d" } }
 }
 ''; "$passed passed, $failed failed"; if ($failed) { exit 1 }

@@ -14,7 +14,7 @@
 
 ![Offheft uninstalls a game, then deletes caches and old installers, and the free space goes up](docs/demo.gif)
 
-Offheft scans and lists about 460,000 files in 2.5 seconds, which is faster than WizTree, TreeSize Free and WinDirStat on the same PC ([benchmark](#how-does-it-compare-with-wiztree-windirstat-and-treesize)). It's a single 150 KB exe that you can run straight away. You need 64-bit Windows 10 or 11, and Microsoft Edge, which Offheft uses to draw its window.
+Offheft scans and lists about 460,000 files in 2.5 seconds, which is faster than WizTree, TreeSize Free and WinDirStat on the same PC ([benchmark](#how-does-it-compare-with-wiztree-windirstat-and-treesize)). It's a single 200 KB exe that you can run straight away on 64-bit Windows 10 or 11.
 
 This is a beta. If you'd like to try it without it touching your files, run `Offheft.exe --demo` and you'll get the made-up drive from the recordings on this page.
 
@@ -38,7 +38,7 @@ You can't mark Windows itself, program folders, the page file, or your user fold
 
 The main app doesn't ask for administrator rights. If you choose the faster scan, a second copy of Offheft starts as administrator to read the drive's file table and closes when it's done.
 
-Offheft doesn't connect to the internet. The window does talk to a small server on `localhost`, which turns away requests from websites.
+Offheft doesn't connect to the internet. It does run a small server on `localhost` for AI assistants, which turns away requests from websites and has no way to delete anything.
 
 [The tests](tests/run.ps1) run on GitHub for every change, using real files. They include locked files, very long paths and files too big for the bin. Everything you delete is also logged in `history.jsonl` in Offheft's data folder.
 
@@ -48,7 +48,7 @@ Offheft doesn't connect to the internet. The window does talk to a small server 
 
 If you use an assistant that can run commands on your PC, such as Claude Code, it can look through the scan using Offheft's [local API](docs/api.md) and add its own suggestions. They show up in your window with an "AI" label and a reason.
 
-It can mark things too, but it can't delete or uninstall them through the API, because that needs a token that's only given to the window. There's no AI built into Offheft. Keep in mind that your assistant will see the names of any files it asks about.
+It can mark things too, but the API has no way to delete or uninstall them, so that part is always up to you. There's no AI built into Offheft. Keep in mind that your assistant will see the names of any files it asks about.
 
 Try: *"Offheft is running on localhost:7791. Read docs/api.md in JustTrott/offheft, then suggest what I can clear."*
 
