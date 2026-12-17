@@ -14,6 +14,8 @@
 
 ![Offheft uninstalls a game, then deletes caches and old installers, and the free space goes up](docs/demo.gif)
 
+**The fastest of the four disk analyzers in [our benchmark](#how-does-it-compare-with-wiztree-windirstat-and-treesize), ahead of WizTree, TreeSize Free and WinDirStat:** it scanned and listed about 460,000 files in 2.5 seconds, or 2.3 with admin rights.
+
 Offheft is a single 150 KB file. There is nothing to install, no account and no telemetry. It needs 64-bit Windows 10 or 11 with Microsoft Edge, which draws the window.
 
 It is in **beta**. To look around without touching your files, run `Offheft.exe --demo`, which opens the made-up drive shown on this page.
@@ -87,11 +89,11 @@ Usually. Offheft calls temporary files safe once they haven't changed for three 
 
 The exe isn't signed, because code-signing certificates cost money. Each release lists a SHA-256 checksum and is built by GitHub from the public code. You can also [build it yourself](#build-it) in a few seconds.
 
-### How does it compare with WizTree, WinDirStat and SpaceSniffer?
+### How does it compare with WizTree, WinDirStat and TreeSize?
 
 All three are good, well-established tools that show what is using your space. Offheft adds suggestions with reasons and an API for assistants. It is also newer and less proven.
 
-On speed, this is how long each took to start, scan a drive with about 460,000 files, write a CSV listing everything, and exit. Lower is better; the figure is the median of 10 runs, with the range in brackets.
+Offheft was the fastest of the four we tested, with and without admin rights. This is how long three of them took to start, scan a drive with about 460,000 files, write a CSV listing everything, and exit. Lower is better; the figure is the median of 10 runs, with the range in brackets.
 
 | | Without admin rights | With admin rights |
 |---|---|---|
@@ -99,14 +101,16 @@ On speed, this is how long each took to start, scan a drive with about 460,000 f
 | WizTree 4.35 | 3.9 s (3.6 to 4.4) | 2.8 s (2.8 to 3.1) |
 | WinDirStat 2.9.3 | 6.5 s (6.3 to 7.1) | 3.3 s (3.3 to 3.5) |
 
-Please read this as "all three are fast", not as a ranking for every PC:
+TreeSize Free 4.8.1 can't write a report and exit, so we timed its window in a separate test, from starting it to the end of the scan. Its fastest of 10 runs took 9.1 s without admin rights and 5.2 s with them. About 2 to 3 seconds of that is opening its window. Offheft's median in the same test was 2.6 s and 2.3 s, including writing its report.
 
-- It is one PC, tested by Offheft's author in December 2026: Ryzen 7 7735HS, NVMe SSD, Windows 11.
+What to know about these numbers:
+
+- They come from one PC, tested by Offheft's author in December 2026: Ryzen 7 7735HS, NVMe SSD, Windows 11. With admin rights the lead over WizTree is about half a second, so your PC may rank them differently.
 - The time includes starting up and writing the report, and each app's report has slightly different columns. It isn't pure scanning time.
 - Windows had already cached the drive's file list. A first scan after a restart is slower, and I didn't measure that.
-- With admin rights all three also see about 20,000 more files. In each mode their file counts agreed to within 25.
+- With admin rights the apps also see about 20,000 more files. In each mode, the file counts of the three apps in the table agreed to within 25.
 
-SpaceSniffer isn't included because I found no way to run it from a command line. The [script](tools/benchmark.ps1) and [every result](docs/benchmark.json) are in this repository, so you can check the numbers on your own PC.
+SpaceSniffer isn't included because I found no way to run it from a command line. The scripts ([table](tools/benchmark.ps1), [TreeSize](tools/benchmark-treesize.ps1)) and every result ([table](docs/benchmark.json), [TreeSize](docs/benchmark-treesize.json)) are in this repository, so you can check the numbers on your own PC.
 
 ### Does it work on Linux or macOS?
 
