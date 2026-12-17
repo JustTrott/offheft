@@ -22,15 +22,18 @@ pwsh tests\run.ps1
 
 The tests need PowerShell 7 (`pwsh`). They make their own files in a temporary folder and only delete those. The file-table scan is only tested if you run them from an administrator prompt.
 
-If you're changing the interface, edit `ui/index.html` and reload the window. You don't have to rebuild, because the exe reads that file if it's there.
+The window is WPF, which also comes with Windows. Its layout and styles are in `ui/window.xaml`, and that file is built into the exe, so rebuild after changing it.
 
-Please take screenshots with `--demo`, which shows a made-up drive, so your own folder names don't end up in them. To record the README images again, run `node tools/shots.mjs` (you'll need Node 22 and ffmpeg).
+Please take screenshots with `--demo`, which shows a made-up drive, so your own folder names don't end up in them. To record the README images again, run `pwsh tools\shots.ps1` (you'll need ffmpeg).
 
 ## Where things are
 
 | file | what it does |
 |---|---|
-| `src/Program.cs` | start-up, local server, deleting |
+| `src/Program.cs` | start-up, scanning, marks, deleting |
+| `src/Window.cs`, `ui/window.xaml` | the window |
+| `src/Map.cs` | the treemap |
+| `src/Server.cs` | the local API |
 | `src/Walk.cs` | normal scan |
 | `src/Mft.cs` | administrator scan of the NTFS file table |
 | `src/Tree.cs` | the scanned tree in memory and on disk |
@@ -38,6 +41,5 @@ Please take screenshots with `--demo`, which shows a made-up drive, so your own 
 | `src/Delete.cs` | Recycle Bin and permanent deletion |
 | `src/Apps.cs` | finding and starting uninstallers |
 | `src/Demo.cs` | the demo drive |
-| `ui/index.html` | the whole interface |
 
 If you change `Delete.cs` or the protected locations, please add a test for it in `tests/run.ps1`.

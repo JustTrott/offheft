@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (beta)
+
+- Offheft now draws its own window, so it no longer needs Microsoft Edge.
+- Deleting and uninstalling have been taken out of the local API. Only the window can do them.
+- If Offheft is already running, starting it again brings its window to the front.
+- If you close the window during a deletion, Offheft finishes it before it exits.
+
 ## 0.1.0 (beta)
 
 First version.

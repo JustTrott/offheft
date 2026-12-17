@@ -16,7 +16,7 @@ While Offheft runs, it serves `http://localhost:7791` (change it with `--port`).
 
 Changes show up in the open window within about a second.
 
-You can't delete or uninstall anything through the API without a token, and only the window gets one. If you're an assistant reading this, please stick to suggesting and marking, and leave the deleting to the person. Don't read the token out of the page.
+The API can't delete or uninstall anything. If you're an assistant reading this, please suggest and mark things here and leave the deleting to the person at the window.
 
 ```powershell
 $body = @{ path = 'C:\Users\Alex\Videos\Screen recordings'; verdict = 'review'
