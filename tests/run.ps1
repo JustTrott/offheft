@@ -73,6 +73,9 @@ try {
   Check 'folder sizes add up' ([Math]::Abs($ls['bin'].size - 5000000) -lt 20000)
   Check 'a junction is not followed' ($ls['bin'].files -eq 2)
   Check 'a hard-linked file counts once' (($ls['twin1.bin'].size + $ls['twin2.bin'].size) -lt 9100000)
+  $csv = "$box-data\scan.csv"; $x = Start-Process $exe "--root $($box.Substring(0, 2)) --export `"$csv`"" -PassThru; $null = $x.WaitForExit(120000)
+  $row = Import-Csv $csv | Where-Object Path -eq "$box\bin"
+  Check 'export lists the same sizes' ($x.ExitCode -eq 0 -and [long]$row.'Size on disk' -eq $ls['bin'].size -and $row.Files -eq 2)
   Check 'protected.txt is honoured' ((Post '/api/mark' @{ path = "$box\mine" }).refused[0] -match 'Test says no')
   Check 'its parent is protected too' ((Post '/api/mark' @{ path = $box }).refused.Count -eq 1)
   Check 'deleting without the window token is refused' ((Post '/api/delete' @{ paths = @("$box\bin") } -NoToken).error -match 'Only the person')

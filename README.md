@@ -89,7 +89,24 @@ The exe isn't signed, because code-signing certificates cost money. Each release
 
 ### How does it compare with WizTree, WinDirStat and SpaceSniffer?
 
-All three are good, well-established tools that show what is using your space. Offheft adds suggestions with reasons, a review step before deleting, and an API for assistants. It is also newer and less proven. I haven't measured its speed against theirs.
+All three are good, well-established tools that show what is using your space. Offheft adds suggestions with reasons and an API for assistants. It is also newer and less proven.
+
+On speed, this is how long each took to start, scan a drive with about 460,000 files, write a CSV listing everything, and exit. Lower is better; the figure is the median of 10 runs, with the range in brackets.
+
+| | Without admin rights | With admin rights |
+|---|---|---|
+| Offheft 0.1.0 | 2.5 s (2.3 to 3.0) | 2.3 s (2.2 to 2.4) |
+| WizTree 4.35 | 3.9 s (3.6 to 4.4) | 2.8 s (2.8 to 3.1) |
+| WinDirStat 2.9.3 | 6.5 s (6.3 to 7.1) | 3.3 s (3.3 to 3.5) |
+
+Please read this as "all three are fast", not as a ranking for every PC:
+
+- It is one PC, tested by Offheft's author in December 2026: Ryzen 7 7735HS, NVMe SSD, Windows 11.
+- The time includes starting up and writing the report, and each app's report has slightly different columns. It isn't pure scanning time.
+- Windows had already cached the drive's file list. A first scan after a restart is slower, and I didn't measure that.
+- With admin rights all three also see about 20,000 more files. In each mode their file counts agreed to within 25.
+
+SpaceSniffer isn't included because I found no way to run it from a command line. The [script](tools/benchmark.ps1) and [every result](docs/benchmark.json) are in this repository, so you can check the numbers on your own PC.
 
 ### Does it work on Linux or macOS?
 
@@ -101,6 +118,10 @@ No, and there are no plans for it.
 - Network drives are not listed.
 - Some system folders can't be read without administrator rights. They are shown together as one "System and unreadable" block.
 - "Last change" is when files were last written, not when you last opened them.
+
+## Export a scan
+
+`Offheft.exe --export files.csv` scans the drive, writes every file and folder to a CSV and exits. Add `--root D:` for another drive, or `--admin` for the faster scan.
 
 ## Protect your own folders
 

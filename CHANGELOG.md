@@ -10,4 +10,5 @@ First version.
 - Recycle or permanently delete marked items after a review, and uninstall programs with their own uninstaller.
 - Protected locations that cannot be marked, plus your own list in `protected.txt`.
 - A local API that lets an AI assistant suggest and mark, but not delete.
+- Export a whole scan to CSV: `Offheft.exe --export files.csv`.
 - A demo drive: `Offheft.exe --demo`.

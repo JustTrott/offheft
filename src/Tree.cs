@@ -155,6 +155,26 @@ public sealed class Tree
         }
     }
 
+    // One row per file and folder, parents first.
+    public void Csv(string file)
+    {
+        using (StreamWriter w = new StreamWriter(file, false, new System.Text.UTF8Encoding(true), 1 << 20))
+        {
+            w.Write("Path,Size,Size on disk,Last change (UTC),Files\r\n");
+            Stack<KeyValuePair<int, string>> todo = new Stack<KeyValuePair<int, string>>(); todo.Push(new KeyValuePair<int, string>(0, Root));
+            DateTime zero = new DateTime(1970, 1, 1);
+            while (todo.Count > 0)
+            {
+                KeyValuePair<int, string> f = todo.Pop(); int i = f.Key;
+                w.Write('"'); w.Write(f.Value); w.Write("\","); w.Write(Logical[i]); w.Write(','); w.Write(Alloc[i]); w.Write(',');
+                if (Time[i] > 0) w.Write(zero.AddSeconds(Time[i]).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture));
+                w.Write(','); if (Has(i, DIR)) w.Write(Files[i]); w.Write("\r\n");
+                string at = f.Value.EndsWith("\\") ? f.Value : f.Value + "\\";
+                for (int k = Count[i] - 1; k >= 0; k--) { int c = Kids[First[i] + k]; todo.Push(new KeyValuePair<int, string>(c, at + Name(c))); }
+            }
+        }
+    }
+
     public void Write(Stream s, bool built)
     {
         BinaryWriter w = new BinaryWriter(s);

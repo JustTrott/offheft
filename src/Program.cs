@@ -42,7 +42,7 @@ public static class Program
     static void Main(string[] a)
     {
         if (a.Length == 3 && a[0] == "--mft") { Mft.Child(a[1] + "\\", a[2]); return; }
-        bool window = true;
+        bool window = true, admin = false; string export = null;
         // Portable when a "data" folder sits beside the exe, otherwise in the user's profile.
         data = Path.Combine(Home, "data");
         if (!Directory.Exists(data)) data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Offheft");
@@ -51,9 +51,12 @@ public static class Program
             if (a[i] == "--no-window") window = false;
             else if (a[i] == "--port") port = int.Parse(a[++i]);
             else if (a[i] == "--data") data = Path.GetFullPath(a[++i]);
+            else if (a[i] == "--export") export = Path.GetFullPath(a[++i]);
+            else if (a[i] == "--admin") admin = true;
             else if (a[i] == "--demo") { Demo.On = true; port = 7792; }
             else if (a[i] == "--root") root = a[++i].Substring(0, 1).ToUpperInvariant() + ":\\";
         }
+        if (export != null) { Environment.ExitCode = Export(export, admin); return; }
         if (Demo.On) root = "C:\\"; else Directory.CreateDirectory(data);
         http = new HttpListener(); http.Prefixes.Add("http://localhost:" + port + "/");
         try { http.Start(); } catch (HttpListenerException) { if (window) Open(); return; }     // already running: just show it
@@ -91,6 +94,28 @@ public static class Program
     // ---------------------------------------------------------------- scanning
     static void Bump() { Interlocked.Increment(ref rev); }
 
+    // --export: scan, write every file and folder to a CSV, exit.
+    static int Export(string file, bool admin)
+    {
+        try
+        {
+            Action<long, long> none = delegate(long d, long n) { };
+            Tree t = Demo.On ? Demo.Make() : admin ? Mft.ViaHelper(root, none, delegate() { }) : Walk.Scan(root, none);
+            Gap(t); t.Build(); t.Csv(file); return 0;
+        }
+        catch (Exception x) { try { File.WriteAllText(file, "Scan failed: " + x.Message); } catch { } return 1; }
+    }
+
+    // What the drive says is used, minus what was found, gets its own visible block.
+    static void Gap(Tree t)
+    {
+        long sum = 0; for (int i = 0; i < t.N; i++) if (t.Parent[i] >= 0) sum += t.Alloc[i];
+        long gap = TotalSize - FreeSpace - sum - (Demo.On ? Demo.Bin : 0);
+        if (gap <= 1 << 20) return;
+        string nm = "System and unreadable"; int at = t.Names.Length - 64; nm.CopyTo(0, t.Names, at, nm.Length);
+        int k = t.N++; t.Parent[k] = 0; t.Alloc[k] = t.Logical[k] = gap; t.Flags[k] = Tree.SYNTH; t.NameOff[k] = at; t.NameLen[k] = (ushort)nm.Length;
+    }
+
     static void Scan(string mode)
     {
         lock (G)
@@ -105,14 +130,7 @@ public static class Program
             if (Demo.On) { for (int i = 1; i <= 24; i++) { Thread.Sleep(60); pd = i * 2100; pn = i * (19L << 30); } t = Demo.Make(); }
             else if (mode == "fast") t = Mft.ViaHelper(root, prog, delegate() { phase = "scanning"; sw.Restart(); Bump(); });
             else { t = Walk.Scan(root, prog); t.Mode = "walk"; }
-            // What the drive says is used, minus what was found, gets its own visible block.
-            long sum = 0; for (int i = 0; i < t.N; i++) if (t.Parent[i] >= 0) sum += t.Alloc[i];
-            long gap = TotalSize - FreeSpace - sum - (Demo.On ? Demo.Bin : 0);
-            if (gap > 1 << 20)
-            {
-                string nm = "System and unreadable"; int at = t.Names.Length - 64; nm.CopyTo(0, t.Names, at, nm.Length);
-                int i = t.N++; t.Parent[i] = 0; t.Alloc[i] = t.Logical[i] = gap; t.Flags[i] = Tree.SYNTH; t.NameOff[i] = at; t.NameLen[i] = (ushort)nm.Length;
-            }
+            Gap(t);
             t.Build(); t.When = DateTime.UtcNow; t.ScanSeconds = sw.Elapsed.TotalSeconds;
             Install(t); if (!Demo.On) Save();
         }
