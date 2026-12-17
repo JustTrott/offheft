@@ -2,17 +2,17 @@
 
 ## Add a cleanup rule
 
-This is the easiest way to help. Each suggestion is one line in [`src/rules.txt`](src/rules.txt), and the format is explained at the top of that file:
+Most suggestions are a single line in [`src/rules.txt`](src/rules.txt). The top of that file explains the format. For example:
 
 ```
 safe | dir | projects | target + Cargo.toml | Rust build output | Rebuilt by cargo build.
 ```
 
-Use `safe` only when the files come back by themselves and nothing the user made is lost. If in doubt, use `review`. Say in the pull request how you know the files are recreated.
+Only use `safe` if the files come back by themselves and the user can't lose anything they made. Use `review` if you aren't sure. In the pull request, please say how you know the files get recreated.
 
 ## Build and test
 
-You need Windows and nothing else. `build.cmd` uses the C# compiler that comes with Windows, so the code has to stay within C# 5: no `?.`, `$""` or `out var`.
+`build.cmd` uses the C# compiler that comes with Windows, so you don't need to install anything to build. That compiler is old and only knows C# 5, which means you can't use things like `?.` or `$""`.
 
 ```powershell
 .\build.cmd
@@ -20,11 +20,11 @@ pwsh tests\run.ps1
 .\Offheft.exe --demo
 ```
 
-The tests delete only files they create in a temporary folder. Run them from an administrator prompt to include the file-table scan. They need PowerShell 7 (`pwsh`).
+The tests need PowerShell 7 (`pwsh`). They make their own files in a temporary folder and only delete those. The file-table scan is only tested if you run them from an administrator prompt.
 
-While you work on the interface, edit `ui/index.html` and reload the window. The exe uses that file when it sits beside it, so there is no need to rebuild.
+If you're changing the interface, edit `ui/index.html` and reload the window. You don't have to rebuild, because the exe reads that file if it's there.
 
-`--demo` shows a made-up drive and never touches real files. Please use it for screenshots, so yours don't show your own folders. `node tools/shots.mjs` re-records the images in the README (needs Node 22 and ffmpeg).
+Please take screenshots with `--demo`, which shows a made-up drive, so your own folder names don't end up in them. To record the README images again, run `node tools/shots.mjs` (you'll need Node 22 and ffmpeg).
 
 ## Where things are
 
@@ -40,4 +40,4 @@ While you work on the interface, edit `ui/index.html` and reload the window. The
 | `src/Demo.cs` | the demo drive |
 | `ui/index.html` | the whole interface |
 
-Changes to `Delete.cs` or to the protected locations need a test in `tests/run.ps1`.
+If you change `Delete.cs` or the protected locations, please add a test for it in `tests/run.ps1`.

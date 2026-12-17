@@ -4,11 +4,11 @@
 
 First version.
 
-- Treemap of a whole drive, coloured by suggestion, age or file type.
-- Two scans: a normal one, and a faster one that reads the NTFS file table with administrator rights.
-- Cleanup suggestions with a reason for each, defined in [`src/rules.txt`](src/rules.txt).
-- Recycle or permanently delete marked items after a review, and uninstall programs with their own uninstaller.
-- Protected locations that cannot be marked, plus your own list in `protected.txt`.
-- A local API that lets an AI assistant suggest and mark, but not delete.
-- Export a whole scan to CSV: `Offheft.exe --export files.csv`.
-- A demo drive: `Offheft.exe --demo`.
+- Treemap of a drive that can be coloured by suggestion, age or file type.
+- A normal scan and a faster admin scan that reads the NTFS file table.
+- Cleanup suggestions that come with a reason. Most of them are in [`src/rules.txt`](src/rules.txt).
+- You can recycle or permanently delete what you've marked, and uninstall programs.
+- Important folders can't be marked. You can add more in `protected.txt`.
+- A local API so an AI assistant can suggest and mark things.
+- Export to CSV with `Offheft.exe --export files.csv`.
+- A made-up demo drive, `Offheft.exe --demo`.
