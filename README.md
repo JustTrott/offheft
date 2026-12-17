@@ -1,6 +1,6 @@
 <p align="center"><img src="ui/icon.png" width="96" alt="Offheft icon"></p>
 <h1 align="center">Offheft</h1>
-<p align="center">A fast, open-source disk space analyzer for Windows.<br>See what is filling your drive, and clean it up safely.</p>
+<p align="center">The fastest disk space analyzer for Windows. Free and open source.<br>See what is filling your drive, and clean it up safely.</p>
 <p align="center">
   <a href="https://github.com/JustTrott/offheft/releases"><b>Download</b></a> ·
   <a href="#is-it-safe">Is it safe?</a> ·
@@ -14,7 +14,7 @@
 
 ![Offheft uninstalls a game, then deletes caches and old installers, and the free space goes up](docs/demo.gif)
 
-**The fastest of the four disk analyzers in [our benchmark](#how-does-it-compare-with-wiztree-windirstat-and-treesize), ahead of WizTree, TreeSize Free and WinDirStat:** it scanned and listed about 460,000 files in 2.5 seconds, or 2.3 with admin rights.
+**Faster than WizTree, TreeSize Free and WinDirStat.** It scans and lists about 460,000 files in 2.5 seconds, or 2.3 with admin rights. [See the benchmark](#how-does-it-compare-with-wiztree-windirstat-and-treesize).
 
 Offheft is a single 150 KB file. There is nothing to install, no account and no telemetry. It needs 64-bit Windows 10 or 11 with Microsoft Edge, which draws the window.
 
